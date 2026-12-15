@@ -181,7 +181,7 @@ impl MasterStackLayoutSystem {
 
         match self.settings.new_window_placement {
             MasterStackNewWindowPlacement::Master => master,
-            MasterStackNewWindowPlacement::Stack => stack,
+            MasterStackNewWindowPlacement::Stack | MasterStackNewWindowPlacement::StackTop => stack,
             MasterStackNewWindowPlacement::Focused => {
                 self.focused_container(layout, master, stack).unwrap_or(master)
             }
@@ -345,9 +345,11 @@ impl MasterStackLayoutSystem {
         layout: LayoutId,
         container: NodeId,
         wid: WindowId,
+        at_front: bool,
     ) -> NodeId {
         let map = self.tiles.map();
         let relative = match self.settings.base.window_insertion_point {
+            _ if at_front => container.first_child(map).map(Placement::Before),
             Some(WindowInsertionPoint::NextToSelection) => {
                 let selection = self.tiles.selection(layout);
                 (selection.parent(map) == Some(container)).then_some(Placement::After(selection))
@@ -652,7 +654,9 @@ impl MasterStackLayoutSystem {
         let (_root, master, stack) = self.region_roots(layout);
         let count = self.count_windows(master);
         let target = self.target_container_for_new_window(layout, master, stack, count);
-        let node = self.insert_window_in_container(layout, target, wid);
+        let at_front = target == stack
+            && self.settings.new_window_placement == MasterStackNewWindowPlacement::StackTop;
+        let node = self.insert_window_in_container(layout, target, wid, at_front);
         self.tiles.select(node);
 
         let insertion = self.settings.base.window_insertion_point;
@@ -666,6 +670,7 @@ impl MasterStackLayoutSystem {
             keep,
         );
         if insertion == Some(WindowInsertionPoint::EndOfTree)
+            && !at_front
             && let Some(parent) = node.parent(self.tiles.map())
         {
             // This policy appends in the final region after master overflow is resolved.
@@ -1067,6 +1072,33 @@ mod tests {
         let after = system.container_tree(layout);
         assert_eq!(after.children[0].children[1].node_id, group.node_id);
         assert_eq!(after.children[0].children[1].children.len(), 2);
+    }
+
+    #[test]
+    fn stack_top_puts_new_windows_first_in_the_stack_and_keeps_the_master() {
+        for insertion in [WindowInsertionPoint::NextToSelection, WindowInsertionPoint::EndOfTree] {
+            for focused in [w(1), w(2)] {
+                let mut settings = MasterStackSettings {
+                    new_window_placement: MasterStackNewWindowPlacement::StackTop,
+                    ..Default::default()
+                };
+                settings.base.window_insertion_point = Some(insertion);
+                let mut system = MasterStackLayoutSystem::new(settings);
+                let layout = system.create_layout();
+                for window in [w(1), w(2), w(3)] {
+                    system.update(WindowChange::Add(layout, window, None));
+                }
+                assert!(system.focus(layout, Focus::Select(focused)).handled);
+                system.update(WindowChange::Add(layout, w(4), None));
+
+                let (_, master, stack) = system.region_roots(layout);
+                let master: Vec<_> = system.tiles.windows_from(master, Some(master), true).collect();
+                let stack: Vec<_> = system.tiles.windows_from(stack, Some(stack), true).collect();
+                assert_eq!(master, vec![w(1)], "{insertion:?} focused {focused:?}");
+                assert_eq!(stack, vec![w(4), w(3), w(2)], "{insertion:?} focused {focused:?}");
+                assert_eq!(in_master_area(&system, layout), vec![w(1)]);
+            }
+        }
     }
 
     #[test]

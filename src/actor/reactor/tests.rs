@@ -15331,3 +15331,25 @@ fn master_stack_master_area_survives_its_window_going_away() {
         );
     }
 }
+
+#[test]
+fn fixed_size_windows_float_only_when_enabled() {
+    for enabled in [false, true] {
+        let (mut apps, mut reactor) = test_context();
+        let mut config = reactor.config.clone();
+        config.settings.layout.float_fixed_size_windows = enabled;
+        reactor.handle_event(Event::ConfigUpdated(Box::new(config)));
+        let space = SpaceId::new(1);
+        reactor.handle_event(space_state_event(
+            vec![CGRect::new(CGPoint::ZERO, CGSize::new(1000., 1000.))],
+            vec![Some(space)],
+        ));
+        let mut windows = make_windows(2);
+        windows[1].is_resizable = false;
+        reactor.handle_events(apps.make_app(1, windows));
+
+        let engine = &reactor.layout_manager.layout_engine;
+        assert!(!engine.is_window_floating(WindowId::new(1, 1)), "enabled={enabled}");
+        assert_eq!(engine.is_window_floating(WindowId::new(1, 2)), enabled);
+    }
+}

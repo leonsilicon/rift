@@ -2101,6 +2101,9 @@ impl LayoutEngine {
                     |id| self.projected_space_in(id, wid),
                 );
                 let was_floating = self.floating.is_floating(wid);
+                let mut effects = effects;
+                effects.floating |=
+                    self.layout_settings.float_fixed_size_windows && !info.is_resizable;
                 let focus_request = self.apply_app_rule_outcome(
                     wid,
                     space,

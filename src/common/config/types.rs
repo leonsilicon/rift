@@ -1405,6 +1405,11 @@ pub struct LayoutSettings {
     #[serde(default)]
     #[setting(ignore)]
     pub exit_fullscreen_on_move_focus: bool,
+    /// Float windows that cannot be resized, such as Settings and About windows,
+    /// instead of tiling them.
+    #[serde(default)]
+    #[setting(ignore)]
+    pub float_fixed_size_windows: bool,
     /// Traditional layout configuration
     #[serde(default)]
     #[setting(ignore)]
@@ -1599,8 +1604,14 @@ pub struct MasterStackSettings {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy, ConfigEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum MasterStackNewWindowPlacement {
+    /// Make the new window the master, moving the current master into the stack.
     Master,
+    /// Add the new window to the stack at the window insertion point.
     Stack,
+    /// Add the new window as the first window of the stack (the top, or the
+    /// leftmost when the stack is horizontal), leaving the master in place.
+    StackTop,
+    /// Add the new window to the area that holds the focused window.
     Focused,
 }
 

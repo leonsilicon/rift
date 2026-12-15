@@ -99,6 +99,10 @@ mode = "traditional"
 # This can be overridden per-layout in each layouts respective section.
 window_insertion_point = "next_to_selection"
 
+# Float windows that cannot be resized (Settings, About and similar windows)
+# instead of tiling them.
+# float_fixed_size_windows = false
+
 # Exit fullscreen when directional focus moves to another window.
 exit_fullscreen_on_move_focus = false
 
@@ -120,7 +124,7 @@ master_ratio = 0.6
 master_count = 1
 # Which side the master area occupies (left | right | top | bottom)
 master_side = "left"
-# Where new windows go when the master area is already full (master | stack | focused)
+# Where new windows go when the master area is already full (master | stack | stack_top | focused)
 new_window_placement = "master"
 # Orientation arrangement for the master area (horizontal | vertical)
 # If omitted, defaults to the direction perpendicular to master_side's split
