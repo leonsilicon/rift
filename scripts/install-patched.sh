@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Build this checkout (the `patched` branch: an upstream release tag plus local
-# fixes), sign it with the local "Rift Local Signing" identity, and install it
-# over the Homebrew Rift.app that `brew services` runs.
+# Releases come from CI: `brew install leonsilicon/formulae/rift` installs the
+# `leon` branch (an upstream release plus these patches), which
+# .github/workflows/leon-sync.yml rebases onto each upstream release and releases.
 #
-# Upgrading to a new upstream release:
-#   git fetch upstream --tags && git rebase --onto vX.Y.Z vOLD patched
-#   brew upgrade acsandmann/tap/rift && scripts/install-patched.sh
+# This script is for trying a local change before pushing it: it builds this
+# checkout, signs it with the local "Rift Local Signing" identity (the same one CI
+# uses), and installs it over the Homebrew Rift.app that the git.acsandmann.rift
+# launch agent runs. The next `brew upgrade`/`brew reinstall` puts the CI build back.
 #
 # Signing: the Accessibility grant is tied to the signing certificate. The
 # identity lives in ~/Library/Keychains/rift-local.keychain-db; its password is
 # the login-keychain item "rift-local-keychain". Builds signed with it keep the
-# grant. After running an upstream build (brew upgrade/reinstall), run
+# grant. After running a build signed by someone else (such as acsandmann/tap/rift), run
 # `tccutil reset Accessibility git.acsandmann.rift` and re-enable Rift in
 # System Settings > Privacy & Security > Accessibility once.
 set -euo pipefail
@@ -34,5 +35,7 @@ codesign --force --keychain "$keychain" --sign "$identity" --identifier git.acsa
 target="$(cd "$app" && pwd -P)"
 rm -rf "$target"
 mv "$stage" "$target"
-brew services restart acsandmann/tap/rift
+# Rift runs as its own launch agent (git.acsandmann.rift, from `rift service install`),
+# not brew services: `brew services restart` would start a second, conflicting agent.
+"$target/Contents/MacOS/rift" service restart
 "$target/Contents/MacOS/rift" --version
