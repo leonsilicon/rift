@@ -16,7 +16,7 @@
 set -euo pipefail
 
 src="$(cd "$(dirname "$0")/.." && pwd)"
-toolchain="${RIFT_TOOLCHAIN:-1.99.1}"
+toolchain="${RIFT_TOOLCHAIN:-1.100.1}"
 keychain="$HOME/Library/Keychains/rift-local.keychain-db"
 identity="19717AD2D9764B862B4F6F0C150D32DD75029358"
 
