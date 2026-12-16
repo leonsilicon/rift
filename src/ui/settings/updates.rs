@@ -25,7 +25,7 @@ fn latest() -> Result {
             "Accept: application/vnd.github+json",
             "--user-agent",
             "Rift-update-check",
-            "https://api.github.com/repos/acsandmann/rift/releases/latest",
+            "https://api.github.com/repos/leonsilicon/rift/releases/latest",
         ])
         .output()
         .map_err(|_| {

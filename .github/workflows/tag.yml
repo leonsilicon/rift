@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   tag:
+    if: github.repository == 'acsandmann/rift'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

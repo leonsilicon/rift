@@ -1,0 +1,151 @@
+name: Sync with upstream and release
+
+# The fork's `leon` branch is an upstream release tag plus a short stack of patches,
+# topped by one `chore(leon): version X.Y.Z-leon.N` commit. This workflow:
+#   1. moves the patches onto the newest upstream release when there is one,
+#      replacing the version commit with X.Y.Z-leon.1;
+#   2. releases any version that has no tag yet: tests, tag, GitHub release, then the
+#      signed build in release.yml, which updates leonsilicon/homebrew-formulae.
+# A patch that no longer applies fails the run (GitHub emails the failure); rebase it
+# by hand and push `leon`.
+#
+# To ship a new patch: commit it on `leon` below the version commit, bump the version
+# to the next -leon.N, and push.
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+  push:
+    branches: [leon]
+    paths: [Cargo.toml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: leon-sync
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  sync:
+    if: github.repository == 'leonsilicon/rift'
+    runs-on: macos-26
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Checkout leon
+        uses: actions/checkout@v4
+        with:
+          ref: leon
+          fetch-depth: 0
+          # A deploy key, unlike GITHUB_TOKEN, may push commits that touch workflows.
+          ssh-key: ${{ secrets.RIFT_DEPLOY_KEY }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Move the patches onto the newest upstream release
+        id: rebase
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/acsandmann/rift.git 2>/dev/null ||
+            git remote set-url upstream https://github.com/acsandmann/rift.git
+          git fetch --no-tags upstream '+refs/tags/v*:refs/upstream-tags/v*'
+
+          releases=$(git for-each-ref --format='%(refname:strip=2)' refs/upstream-tags |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V -r)
+          latest=$(head -n1 <<<"$releases")
+          base=
+          for tag in $releases; do
+            if git merge-base --is-ancestor "refs/upstream-tags/$tag" HEAD; then
+              base=$tag
+              break
+            fi
+          done
+          test -n "$latest"
+          test -n "$base" || { echo "leon is not based on an upstream release tag" >&2; exit 1; }
+          echo "Based on $base; newest upstream release is $latest."
+          if [[ "$base" == "$latest" ]]; then
+            echo "moved=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          patches=()
+          while read -r commit subject; do
+            [[ "$subject" == "chore(leon): version "* ]] || patches+=("$commit")
+          done < <(git log --reverse --no-merges --format='%H %s' "refs/upstream-tags/$base..HEAD")
+          git checkout -B leon "refs/upstream-tags/$latest"
+          for commit in "${patches[@]}"; do
+            if ! git cherry-pick --empty=drop "$commit"; then
+              git cherry-pick --abort || true
+              echo "::error::$(git log -1 --format='%h %s' "$commit") does not apply to $latest. Rebase leon onto $latest by hand." >&2
+              exit 1
+            fi
+          done
+
+          version="${latest#v}-leon.1"
+          perl -0pi -e 's/(\[package\][^\[]*?\nversion = ")[^"]+"/${1}'"$version"'"/' Cargo.toml
+          cargo update --workspace
+          git commit -am "chore(leon): version $version"
+          echo "moved=true" >> "$GITHUB_OUTPUT"
+
+      - name: Find the version to release
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(awk '/^\[package\]/{package=1; next} /^\[/{package=0}
+            package && /^version[[:space:]]*=/{split($0, value, "\""); print value[2]; exit}' Cargo.toml)
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if existing=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}"); then
+            if [[ "$existing" != "$(git rev-parse HEAD)" ]]; then
+              echo "::error::$tag already points at another commit; bump the -leon.N version." >&2
+              exit 1
+            fi
+            echo "$tag is already released."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test
+        if: steps.version.outputs.release == 'true'
+        run: cargo test --locked -p rift-wm
+
+      - name: Push leon and tag
+        if: steps.version.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git tag "$TAG"
+          git push --force-with-lease=leon origin HEAD:leon "refs/tags/$TAG"
+
+      - name: Create the GitHub release
+        if: steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          upstream="${TAG%%-leon*}"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "Rift ${TAG#v}" \
+            --notes "Upstream [${upstream}](https://github.com/acsandmann/rift/releases/tag/${upstream}) with the patches on [leon](https://github.com/${GITHUB_REPOSITORY}/commits/${TAG})."
+
+  # Releases made with GITHUB_TOKEN do not trigger release.yml, so call it.
+  release:
+    needs: sync
+    if: needs.sync.outputs.release == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.sync.outputs.tag }}
+      trigger_docs: false
+    secrets: inherit
